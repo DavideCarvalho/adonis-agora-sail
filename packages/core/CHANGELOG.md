@@ -1,5 +1,11 @@
 # @adonis-agora/sail
 
+## 1.0.2
+
+### Patch Changes
+
+- [#35](https://github.com/DavideCarvalho/adonis-agora-sail/pull/35) [`8ee1150`](https://github.com/DavideCarvalho/adonis-agora-sail/commit/8ee1150eb28b2c58dcb411138fdf7e23aa6025b2) Thanks [@DavideCarvalho](https://github.com/DavideCarvalho)! - chore(deps): refresh dependency versions within patch/minor ranges.
+
 ## 1.0.1
 
 ### Patch Changes
