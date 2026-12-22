@@ -1,5 +1,11 @@
 # @adonis-agora/sail
 
+## 1.0.3
+
+### Patch Changes
+
+- [#37](https://github.com/DavideCarvalho/adonis-agora-sail/pull/37) [`871f442`](https://github.com/DavideCarvalho/adonis-agora-sail/commit/871f442179dd056e9423dde8b7dbd28544b0323a) Thanks [@DavideCarvalho](https://github.com/DavideCarvalho)! - Performance: deduplicate comment stripping in the app scan, parallelize independent filesystem reads in `scanAppConfig`, `detectVarlock`, context resolution and local env sync, share a single `package.json` read across context/scan/varlock, and lazily import `DockerCompose` in `SailBaseCommand`. No behavior changes.
+
 ## 1.0.2
 
 ### Patch Changes
