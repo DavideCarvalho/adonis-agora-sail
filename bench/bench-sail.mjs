@@ -362,6 +362,9 @@ DB_HOST=127.0.0.1
 };
 
 const appDir = await fsp.mkdtemp(join(tmpdir(), 'sail-bench-app-'));
+const gitRoot = await fsp.mkdtemp(join(tmpdir(), 'sail-bench-git-'));
+const gitMain = join(gitRoot, 'main');
+const gitWorktree = join(gitRoot, 'Feature Login');
 const syncDir = await fsp.mkdtemp(join(tmpdir(), 'sail-bench-sync-'));
 const syncCreateDir = await fsp.mkdtemp(join(tmpdir(), 'sail-bench-create-'));
 const syncEncryptedDir = await fsp.mkdtemp(join(tmpdir(), 'sail-bench-encrypted-'));
@@ -372,7 +375,20 @@ for (const [name, contents] of Object.entries(files)) {
   await orig.writeFile(target, contents, 'utf8');
 }
 
+await fsp.mkdir(gitMain, { recursive: true });
+const git = (...gitArgs) =>
+  execFileSync('git', gitArgs, { cwd: gitMain, encoding: 'utf8', stdio: 'ignore' });
+git('init', '-q');
+git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x');
+git('worktree', 'add', '-q', '-b', 'bench-worktree', gitWorktree);
+await orig.writeFile(
+  join(gitWorktree, 'package.json'),
+  `${JSON.stringify(pkg, null, 2)}\n`,
+  'utf8',
+);
+
 const appUrl = pathToFileURL(`${appDir}/`);
+const gitWorktreeUrl = pathToFileURL(`${gitWorktree}/`);
 const resolved = await resolveStackInfo(appUrl);
 const appEnv = resolved.info.appEnv;
 const block = buildSailEnvBlock(appEnv);
@@ -438,6 +454,9 @@ await captureCounts('detectVarlock', () => detectVarlock(appUrl));
 await scenarioAsync('resolveSailContext', () => resolveSailContext(appUrl), 100);
 await captureCounts('resolveSailContext', () => resolveSailContext(appUrl));
 
+await scenarioAsync('resolveSailContext.worktree', () => resolveSailContext(gitWorktreeUrl), 100);
+await captureCounts('resolveSailContextWorktree', () => resolveSailContext(gitWorktreeUrl));
+
 await scenarioAsync('resolveStackInfo', () => resolveStackInfo(appUrl), 40);
 await captureCounts('resolveStackInfo', () => resolveStackInfo(appUrl));
 
@@ -470,6 +489,7 @@ await scenarioAsync('command.sail_sync_env', () => runCommand(SailSyncEnv, ['--j
 await captureCounts('commandSailSyncEnv', () => runCommand(SailSyncEnv, ['--json']));
 
 await fsp.rm(appDir, { recursive: true, force: true });
+await fsp.rm(gitRoot, { recursive: true, force: true });
 await fsp.rm(syncDir, { recursive: true, force: true });
 await fsp.rm(syncCreateDir, { recursive: true, force: true });
 await fsp.rm(syncEncryptedDir, { recursive: true, force: true });

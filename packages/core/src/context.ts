@@ -1,10 +1,11 @@
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type GitWorktree, getGitWorktree } from '@poppinss/utils';
+import type { GitWorktree } from '@poppinss/utils';
 
 import { readPackageJsonRaw } from './package_json.js';
 import { computeWorktreePortOffset } from './ports.js';
 import type { SailContext } from './types.js';
+import { detectGitWorktree } from './worktree.js';
 
 export const COMPOSE_FILE_NAME = 'compose.yml';
 
@@ -66,7 +67,7 @@ export async function resolveSailContextWithPackage(
 ): Promise<SailContext> {
   const appRootPath = fileURLToPath(appRoot);
 
-  const [pkgRaw, worktree] = await Promise.all([pkgRawPromise, getGitWorktree(appRootPath)]);
+  const [pkgRaw, worktree] = await Promise.all([pkgRawPromise, detectGitWorktree(appRootPath)]);
   const appName = packageAppName(pkgRaw) ?? appRootPath.split('/').filter(Boolean).at(-1) ?? 'app';
   return buildSailContext(appRootPath, appName, worktree);
 }
