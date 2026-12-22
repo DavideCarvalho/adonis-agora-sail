@@ -2,8 +2,9 @@ import { fileURLToPath } from 'node:url';
 import type { CommandOptions } from '@adonisjs/core/types/ace';
 
 import { encryptedEnvWarning, syncSailLocalEnvs } from '../src/dotenv.js';
-import { resolveStackInfo } from '../src/info.js';
-import { detectVarlock } from '../src/varlock.js';
+import { resolveStackInfoWithPackage } from '../src/info.js';
+import { readPackageJsonRaw } from '../src/package_json.js';
+import { detectVarlockWithPackage } from '../src/varlock.js';
 import { SailBaseCommand } from './sail_base_command.js';
 
 /**
@@ -26,9 +27,10 @@ export default class SailSyncEnv extends SailBaseCommand {
   static override options: CommandOptions = { startApp: false };
 
   override async run(): Promise<void> {
+    const pkgRawPromise = readPackageJsonRaw(fileURLToPath(this.app.appRoot));
     const [varlock, { services, info }] = await Promise.all([
-      detectVarlock(this.app.appRoot),
-      resolveStackInfo(this.app.appRoot),
+      detectVarlockWithPackage(this.app.appRoot, pkgRawPromise),
+      resolveStackInfoWithPackage(this.app.appRoot, pkgRawPromise),
     ]);
     if (services.length === 0) {
       this.failJsonAware(

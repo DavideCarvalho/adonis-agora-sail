@@ -1,8 +1,8 @@
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type GitWorktree, getGitWorktree } from '@poppinss/utils';
 
+import { readPackageJsonRaw } from './package_json.js';
 import { computeWorktreePortOffset } from './ports.js';
 import type { SailContext } from './types.js';
 
@@ -41,6 +41,36 @@ export function buildSailContext(
   };
 }
 
+function packageAppName(raw: string | null): string | null {
+  if (raw === null) {
+    return null;
+  }
+  try {
+    const pkg = JSON.parse(raw);
+    if (typeof pkg.name === 'string' && pkg.name.length > 0) {
+      return pkg.name.split('/').at(-1) ?? null;
+    }
+  } catch {
+    // unparseable package.json — keep the directory name
+  }
+  return null;
+}
+
+/**
+ * Internal variant of {@link resolveSailContext} that awaits a shared
+ * `package.json` read instead of reading the file again.
+ */
+export async function resolveSailContextWithPackage(
+  appRoot: URL,
+  pkgRawPromise: Promise<string | null>,
+): Promise<SailContext> {
+  const appRootPath = fileURLToPath(appRoot);
+
+  const [pkgRaw, worktree] = await Promise.all([pkgRawPromise, getGitWorktree(appRootPath)]);
+  const appName = packageAppName(pkgRaw) ?? appRootPath.split('/').filter(Boolean).at(-1) ?? 'app';
+  return buildSailContext(appRootPath, appName, worktree);
+}
+
 /**
  * Resolves the sail context for an application root: reads the app name from
  * package.json (falling back to the directory name) and detects whether the
@@ -49,18 +79,5 @@ export function buildSailContext(
  * deterministic port offset.
  */
 export async function resolveSailContext(appRoot: URL): Promise<SailContext> {
-  const appRootPath = fileURLToPath(appRoot);
-
-  let appName = appRootPath.split('/').filter(Boolean).at(-1) ?? 'app';
-  try {
-    const pkg = JSON.parse(await readFile(join(appRootPath, 'package.json'), 'utf8'));
-    if (typeof pkg.name === 'string' && pkg.name.length > 0) {
-      appName = pkg.name.split('/').at(-1) ?? appName;
-    }
-  } catch {
-    // no package.json — keep the directory name
-  }
-
-  const worktree = await getGitWorktree(appRootPath);
-  return buildSailContext(appRootPath, appName, worktree);
+  return resolveSailContextWithPackage(appRoot, readPackageJsonRaw(fileURLToPath(appRoot)));
 }

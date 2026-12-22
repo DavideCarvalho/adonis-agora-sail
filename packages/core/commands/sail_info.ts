@@ -1,9 +1,11 @@
+import { fileURLToPath } from 'node:url';
 import { flags } from '@adonisjs/core/ace';
 import type { CommandOptions } from '@adonisjs/core/types/ace';
 
 import { formatAppScan } from '../src/app_scan.js';
-import { formatAppEnv, formatStackInfo, resolveStackInfo } from '../src/info.js';
-import { detectVarlock } from '../src/varlock.js';
+import { formatAppEnv, formatStackInfo, resolveStackInfoWithPackage } from '../src/info.js';
+import { readPackageJsonRaw } from '../src/package_json.js';
+import { detectVarlockWithPackage } from '../src/varlock.js';
 import { SailBaseCommand } from './sail_base_command.js';
 
 /**
@@ -29,9 +31,10 @@ export default class SailInfo extends SailBaseCommand {
   declare env: boolean;
 
   override async run(): Promise<void> {
+    const pkgRawPromise = readPackageJsonRaw(fileURLToPath(this.app.appRoot));
     const [{ services, scan, info }, varlock] = await Promise.all([
-      resolveStackInfo(this.app.appRoot),
-      detectVarlock(this.app.appRoot),
+      resolveStackInfoWithPackage(this.app.appRoot, pkgRawPromise),
+      detectVarlockWithPackage(this.app.appRoot, pkgRawPromise),
     ]);
 
     if (services.length === 0) {

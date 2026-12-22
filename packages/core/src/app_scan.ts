@@ -10,9 +10,11 @@ import {
   stockKeyFor,
 } from './app_env.js';
 import { detectServicesFromDependencies } from './detect.js';
+import { readPackageJsonRaw } from './package_json.js';
 import {
   OBJECT_STORAGE_EXCLUDE,
-  readSailConfig,
+  parseSailConfig,
+  SAIL_CONFIG_KEY,
   type SailConfig,
   type SailExclude,
 } from './sail_config.js';
@@ -189,6 +191,9 @@ export function envValidationFor(key: string, s3EnvNames?: S3EnvNames): string |
  * active selection and sail would provision the wrong service.
  */
 export function stripLineComment(line: string): string {
+  if (!line.includes('//')) {
+    return line;
+  }
   let quote: string | null = null;
   for (let index = 0; index < line.length - 1; index++) {
     const char = line[index] as string;
@@ -217,8 +222,14 @@ export function stripLineComment(line: string): string {
  * in strings, survives.
  */
 export function stripComments(content: string): string {
-  return content
-    .replace(/\/\*[\s\S]*?\*\//g, '')
+  let stripped = content;
+  if (stripped.includes('/*')) {
+    stripped = stripped.replace(/\/\*[\s\S]*?\*\//g, '');
+  }
+  if (!stripped.includes('//')) {
+    return stripped;
+  }
+  return stripped
     .split('\n')
     .map((line) => stripLineComment(line))
     .join('\n');
@@ -228,9 +239,9 @@ export function stripComments(content: string): string {
  * Keys declared as `KEY: Env.schema…` in `start/env.ts`. The key may open
  * the line (prettier output) or follow `{` / `,` (single-line objects).
  */
-export function parseEnvTsKeys(content: string): string[] {
+function envTsKeysFromStripped(stripped: string): string[] {
   const keys: string[] = [];
-  for (const match of stripComments(content).matchAll(/(?:^|[{,])\s*([A-Z][A-Z0-9_]*)\s*:/gm)) {
+  for (const match of stripped.matchAll(/(?:^|[{,])\s*([A-Z][A-Z0-9_]*)\s*:/gm)) {
     const key = match[1];
     if (key && !keys.includes(key)) {
       keys.push(key);
@@ -239,12 +250,12 @@ export function parseEnvTsKeys(content: string): string[] {
   return keys;
 }
 
-/**
- * Keys read as `env.get('KEY')` or `process.env.KEY` in config files.
- */
-export function parseEnvGets(content: string): string[] {
+export function parseEnvTsKeys(content: string): string[] {
+  return envTsKeysFromStripped(stripComments(content));
+}
+
+function envGetsFromStripped(stripped: string): string[] {
   const keys: string[] = [];
-  const stripped = stripComments(content);
   const patterns = [/env\.get\(\s*['"]([A-Z][A-Z0-9_]*)['"]/g, /process\.env\.([A-Z][A-Z0-9_]*)/g];
   for (const pattern of patterns) {
     for (const match of stripped.matchAll(pattern)) {
@@ -255,6 +266,13 @@ export function parseEnvGets(content: string): string[] {
     }
   }
   return keys;
+}
+
+/**
+ * Keys read as `env.get('KEY')` or `process.env.KEY` in config files.
+ */
+export function parseEnvGets(content: string): string[] {
+  return envGetsFromStripped(stripComments(content));
 }
 
 const DB_CLIENT_BY_NAME: Record<string, Exclude<DbClient, null>> = {
@@ -274,8 +292,7 @@ const DB_CLIENT_BY_NAME: Record<string, Exclude<DbClient, null>> = {
  * via `client: 'pg'` or the `connection: 'postgres'` fallback. Null when the
  * file is absent or no client can be read.
  */
-export function parseDbClient(databaseTs: string): DbClient {
-  const stripped = stripComments(databaseTs);
+function dbClientFromStripped(stripped: string): DbClient {
   const client = /client\s*:\s*['"]([^'"]+)['"]/.exec(stripped)?.[1];
   if (client && client in DB_CLIENT_BY_NAME) {
     return DB_CLIENT_BY_NAME[client] as Exclude<DbClient, null>;
@@ -285,6 +302,10 @@ export function parseDbClient(databaseTs: string): DbClient {
     return DB_CLIENT_BY_NAME[connection] as Exclude<DbClient, null>;
   }
   return null;
+}
+
+export function parseDbClient(databaseTs: string): DbClient {
+  return dbClientFromStripped(stripComments(databaseTs));
 }
 
 const FIRST_PARTY_CONFIGS = new Set([
@@ -366,8 +387,9 @@ export function scanAppFiles(input: AppScanInput): AppScan {
     });
   }
 
-  const declaredEnvKeys = input.envTs ? parseEnvTsKeys(input.envTs) : [];
-  const requiredEnvKeys = input.envTs ? parseRequiredEnvKeys(stripComments(input.envTs)) : [];
+  const strippedEnvTs = input.envTs ? stripComments(input.envTs) : null;
+  const declaredEnvKeys = strippedEnvTs !== null ? envTsKeysFromStripped(strippedEnvTs) : [];
+  const requiredEnvKeys = strippedEnvTs !== null ? parseRequiredEnvKeys(strippedEnvTs) : [];
   const usedKeys = new Set<string>();
   // S3 env reads count as object storage evidence only from files that use
   // their s3 disk unconditionally — a disk picked from the environment is the
@@ -381,9 +403,10 @@ export function scanAppFiles(input: AppScanInput): AppScan {
   // `database.ts` first: everything else (agora lucid selections, the
   // pg/mysql tie-break, dep vetoes) depends on the configured client.
   const dbRaw = configs['database.ts'] ?? configs['database.js'] ?? null;
-  const dbClient = dbRaw ? parseDbClient(dbRaw) : null;
-  if (dbRaw) {
-    for (const key of parseEnvGets(stripComments(dbRaw))) {
+  const dbStripped = dbRaw ? stripComments(dbRaw) : null;
+  const dbClient = dbStripped !== null ? dbClientFromStripped(dbStripped) : null;
+  if (dbRaw && dbStripped !== null) {
+    for (const key of envGetsFromStripped(dbStripped)) {
       usedKeys.add(key);
     }
     const dbFile = 'database.ts' in configs ? 'database.ts' : 'database.js';
@@ -403,7 +426,7 @@ export function scanAppFiles(input: AppScanInput): AppScan {
       continue;
     }
     const stripped = stripComments(raw);
-    const reads = parseEnvGets(stripped);
+    const reads = envGetsFromStripped(stripped);
     for (const key of reads) {
       usedKeys.add(key);
     }
@@ -516,10 +539,8 @@ export function scanAppFiles(input: AppScanInput): AppScan {
   // A `DRIVE_DISK` enum that only admits `s3` settles it; one that admits
   // `s3` among others (`['fs', 's3']`, the stock shape) is the same
   // ambiguity as the env-selected default it feeds.
-  if (input.envTs) {
-    const driveDiskLine = stripComments(input.envTs)
-      .split('\n')
-      .find((line) => line.includes('DRIVE_DISK'));
+  if (strippedEnvTs !== null) {
+    const driveDiskLine = strippedEnvTs.split('\n').find((line) => line.includes('DRIVE_DISK'));
     const allowed = [...(driveDiskLine?.matchAll(/['"]([a-z0-9_-]+)['"]/gi) ?? [])].map(
       (match) => match[1],
     );
@@ -703,55 +724,56 @@ export function mergeServices(
  * and scans them. Missing files are treated as absent (empty), never as
  * errors — a fresh checkout may not have them yet.
  */
-export async function scanAppConfig(
+export interface ScanAppConfigOptions {
+  /** Backend chosen for this run (`--object-storage`); counts as asking for object storage. */
+  objectStorage?: ObjectStorageBackend | undefined;
+  /** Exclusions for this run (`--exclude`), on top of `package.json#sail.exclude`. */
+  exclude?: SailExclude[] | undefined;
+}
+
+/**
+ * Internal variant of {@link scanAppConfig} that awaits a shared
+ * `package.json` read instead of reading the file again.
+ */
+export async function scanAppConfigWithPackage(
   appRoot: URL,
-  options: {
-    /** Backend chosen for this run (`--object-storage`); counts as asking for object storage. */
-    objectStorage?: ObjectStorageBackend | undefined;
-    /** Exclusions for this run (`--exclude`), on top of `package.json#sail.exclude`. */
-    exclude?: SailExclude[] | undefined;
-  } = {},
+  pkgRawPromise: Promise<string | null>,
+  options: ScanAppConfigOptions = {},
 ): Promise<AppScan> {
   const appRootPath = fileURLToPath(appRoot);
 
-  let dependencies: Record<string, string> = {};
-  try {
-    const pkg = JSON.parse(await readFile(join(appRootPath, 'package.json'), 'utf8')) as {
-      dependencies?: Record<string, string>;
-      devDependencies?: Record<string, string>;
-    };
-    dependencies = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
-  } catch {
-    dependencies = {};
-  }
-
-  let envTs: string | null = null;
-  try {
-    envTs = await readFile(join(appRootPath, 'start', 'env.ts'), 'utf8');
-  } catch {
-    envTs = null;
-  }
-
-  const configs: Record<string, string> = {};
-  try {
-    for (const file of await readdir(join(appRootPath, 'config'))) {
-      if (!file.endsWith('.ts') && !file.endsWith('.js')) {
-        continue;
-      }
-      try {
-        configs[file] = await readFile(join(appRootPath, 'config', file), 'utf8');
-      } catch {
-        // unreadable file — skip it
-      }
-    }
-  } catch {
-    // no config dir — fresh checkout
-  }
-
-  const [migrations, sailConfig] = await Promise.all([
+  const [pkgRaw, envTs, configs, migrations] = await Promise.all([
+    pkgRawPromise,
+    readOptionalFile(join(appRootPath, 'start', 'env.ts')),
+    readConfigFiles(join(appRootPath, 'config')),
     readMigrations(join(appRootPath, 'database', 'migrations')),
-    readSailConfig(appRootPath),
   ]);
+
+  let pkg: Record<string, unknown> | null = null;
+  if (pkgRaw !== null) {
+    try {
+      pkg = JSON.parse(pkgRaw) as Record<string, unknown>;
+    } catch {
+      pkg = null;
+    }
+  }
+  let dependencies: Record<string, string> = {};
+  if (pkg) {
+    try {
+      dependencies = {
+        ...((pkg.dependencies as Record<string, string> | undefined) ?? {}),
+        ...((pkg.devDependencies as Record<string, string> | undefined) ?? {}),
+      };
+    } catch {
+      dependencies = {};
+    }
+  }
+  let sailConfig: { config: SailConfig; problems: string[] };
+  try {
+    sailConfig = parseSailConfig(pkg === null ? undefined : pkg[SAIL_CONFIG_KEY]);
+  } catch {
+    sailConfig = parseSailConfig(undefined);
+  }
 
   const config: SailConfig = {
     ...sailConfig.config,
@@ -769,6 +791,52 @@ export async function scanAppConfig(
   return scan;
 }
 
+export async function scanAppConfig(
+  appRoot: URL,
+  options: ScanAppConfigOptions = {},
+): Promise<AppScan> {
+  return scanAppConfigWithPackage(appRoot, readPackageJsonRaw(fileURLToPath(appRoot)), options);
+}
+
+async function readOptionalFile(path: string): Promise<string | null> {
+  try {
+    return await readFile(path, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Reads the `.ts` / `.js` files in `config/` concurrently, keeping readdir
+ * order in the returned record (the scan iterates it for evidence order).
+ */
+async function readConfigFiles(directory: string): Promise<Record<string, string>> {
+  let entries: string[];
+  try {
+    entries = await readdir(directory);
+  } catch {
+    return {};
+  }
+  const names = entries.filter((file) => file.endsWith('.ts') || file.endsWith('.js'));
+  const contents = await Promise.all(
+    names.map(async (file) => {
+      try {
+        return [file, await readFile(join(directory, file), 'utf8')] as const;
+      } catch {
+        // unreadable file — skip it
+        return null;
+      }
+    }),
+  );
+  const configs: Record<string, string> = {};
+  for (const entry of contents) {
+    if (entry !== null) {
+      configs[entry[0]] = entry[1];
+    }
+  }
+  return configs;
+}
+
 /**
  * Every `.ts` / `.js` / `.sql` file below `database/migrations`, keyed by its
  * path relative to that directory. Missing directory → empty.
@@ -781,17 +849,26 @@ async function readMigrations(directory: string): Promise<Record<string, string>
   } catch {
     return files;
   }
-  await Promise.all(
+  const loaded = await Promise.all(
     entries
       .filter((entry) => /\.(ts|js|mjs|cjs|sql)$/.test(entry))
       .map(async (entry) => {
         try {
-          files[entry.split('\\').join('/')] = await readFile(join(directory, entry), 'utf8');
+          return [
+            entry.split('\\').join('/'),
+            await readFile(join(directory, entry), 'utf8'),
+          ] as const;
         } catch {
           // a directory named like a file, or unreadable — skip it
+          return null;
         }
       }),
   );
+  for (const entry of loaded) {
+    if (entry !== null) {
+      files[entry[0]] = entry[1];
+    }
+  }
   return files;
 }
 

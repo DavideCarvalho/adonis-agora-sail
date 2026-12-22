@@ -3,7 +3,7 @@ import { BaseCommand, flags } from '@adonisjs/core/ace';
 import type { CommandOptions } from '@adonisjs/core/types/ace';
 import { isRunningInAIAgent } from '@poppinss/utils';
 import { resolveSailContext } from '../src/context.js';
-import { DockerCompose } from '../src/docker.js';
+import type { DockerCompose } from '../src/docker.js';
 import type { SailContext } from '../src/types.js';
 
 /**
@@ -47,6 +47,7 @@ export abstract class SailBaseCommand extends BaseCommand {
 
   async docker(): Promise<DockerCompose> {
     if (!this.#docker) {
+      const { DockerCompose } = await import('../src/docker.js');
       this.#docker = new DockerCompose(await this.sailContext());
     }
     return this.#docker;

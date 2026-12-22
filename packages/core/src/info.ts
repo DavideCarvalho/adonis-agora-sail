@@ -1,10 +1,12 @@
 import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 
 import { type AppEnvOptions, serviceAppEnv } from './app_env.js';
-import { type AppScan, scanAppConfig } from './app_scan.js';
+import { type AppScan, scanAppConfigWithPackage } from './app_scan.js';
 import { servicesInComposeFile } from './compose_file.js';
-import { resolveSailContext } from './context.js';
+import { resolveSailContextWithPackage } from './context.js';
 import { shellAssignment } from './env_values.js';
+import { readPackageJsonRaw } from './package_json.js';
 import { resolveHostPorts } from './ports.js';
 import { SERVICES } from './services.js';
 import type { SailContext, SailServiceName } from './types.js';
@@ -94,6 +96,46 @@ export function appEnvOptionsFromScan(scan: AppScan): AppEnvOptions {
  * {@link SailContext} for this app root, to skip resolving it again (a
  * `git worktree list` round trip).
  */
+/**
+ * Internal variant of {@link resolveStackInfo} that awaits a shared
+ * `package.json` read instead of reading the file again.
+ */
+export async function resolveStackInfoWithPackage(
+  appRoot: URL,
+  pkgRawPromise: Promise<string | null>,
+  options: { context?: SailContext } = {},
+): Promise<{
+  context: SailContext;
+  services: SailServiceName[];
+  scan: AppScan;
+  info: SailStackInfo;
+}> {
+  const contextPromise = options.context
+    ? Promise.resolve(options.context)
+    : resolveSailContextWithPackage(appRoot, pkgRawPromise);
+  const scanPromise = scanAppConfigWithPackage(appRoot, pkgRawPromise);
+  const composePromise = contextPromise.then(async (context) => {
+    try {
+      return servicesInComposeFile(await readFile(context.composeFilePath, 'utf8'));
+    } catch {
+      return null;
+    }
+  });
+  const [context, scan, composeServices] = await Promise.all([
+    contextPromise,
+    scanPromise,
+    composePromise,
+  ]);
+  const services: SailServiceName[] = composeServices ?? scan.services;
+
+  return {
+    context,
+    services,
+    scan,
+    info: buildStackInfo(context, services, appEnvOptionsFromScan(scan)),
+  };
+}
+
 export async function resolveStackInfo(
   appRoot: URL,
   options: { context?: SailContext } = {},
@@ -103,24 +145,7 @@ export async function resolveStackInfo(
   scan: AppScan;
   info: SailStackInfo;
 }> {
-  const [context, scan] = await Promise.all([
-    options.context ?? resolveSailContext(appRoot),
-    scanAppConfig(appRoot),
-  ]);
-
-  let services: SailServiceName[] = [];
-  try {
-    services = servicesInComposeFile(await readFile(context.composeFilePath, 'utf8'));
-  } catch {
-    services = scan.services;
-  }
-
-  return {
-    context,
-    services,
-    scan,
-    info: buildStackInfo(context, services, appEnvOptionsFromScan(scan)),
-  };
+  return resolveStackInfoWithPackage(appRoot, readPackageJsonRaw(fileURLToPath(appRoot)), options);
 }
 
 /**
