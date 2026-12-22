@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 import { type AppEnvOptions, serviceAppEnv } from './app_env.js';
 import { dotenvLine } from './env_values.js';
+import { readPackageJsonRaw } from './package_json.js';
 import { resolveHostPorts } from './ports.js';
 import { SERVICES } from './services.js';
 import type { SailServiceDefinition, SailServiceName } from './types.js';
@@ -112,35 +113,49 @@ export interface VarlockDetection {
  * `.env.schema`, or the `varlock` package in dependencies/devDependencies
  * (covers teams mid-migration whose schema is not written yet).
  */
-export async function detectVarlock(appRoot: URL): Promise<VarlockDetection> {
+/**
+ * Internal variant of {@link detectVarlock} that awaits a shared
+ * `package.json` read instead of reading the file again.
+ */
+export async function detectVarlockWithPackage(
+  appRoot: URL,
+  pkgRawPromise: Promise<string | null>,
+): Promise<VarlockDetection> {
   const appRootPath = fileURLToPath(appRoot);
   const schemaPath = join(appRootPath, SCHEMA_FILE_NAME);
 
-  let hasSchema = false;
-  try {
-    await readFile(schemaPath, 'utf8');
-    hasSchema = true;
-  } catch {
-    hasSchema = false;
-  }
-
-  let hasDependency = false;
-  try {
-    const pkg = JSON.parse(await readFile(join(appRootPath, 'package.json'), 'utf8')) as {
-      dependencies?: Record<string, string>;
-      devDependencies?: Record<string, string>;
-    };
-    hasDependency =
-      'varlock' in (pkg.dependencies ?? {}) || 'varlock' in (pkg.devDependencies ?? {});
-  } catch {
-    hasDependency = false;
-  }
+  const schemaPromise = readFile(schemaPath, 'utf8').then(
+    () => true,
+    () => false,
+  );
+  const dependencyPromise = pkgRawPromise.then(
+    (raw) => {
+      if (raw === null) {
+        return false;
+      }
+      try {
+        const pkg = JSON.parse(raw) as {
+          dependencies?: Record<string, string>;
+          devDependencies?: Record<string, string>;
+        };
+        return 'varlock' in (pkg.dependencies ?? {}) || 'varlock' in (pkg.devDependencies ?? {});
+      } catch {
+        return false;
+      }
+    },
+    () => false,
+  );
+  const [hasSchema, hasDependency] = await Promise.all([schemaPromise, dependencyPromise]);
 
   return {
     inUse: hasSchema || hasDependency,
     schemaPath: hasSchema ? schemaPath : null,
     via: hasSchema ? 'schema' : hasDependency ? 'dependency' : null,
   };
+}
+
+export async function detectVarlock(appRoot: URL): Promise<VarlockDetection> {
+  return detectVarlockWithPackage(appRoot, readPackageJsonRaw(fileURLToPath(appRoot)));
 }
 
 /**
@@ -403,21 +418,12 @@ export async function syncSailLocalEnv(
   appEnv: Record<string, string>,
 ): Promise<SailEnvSyncResult> {
   const localFilePath = join(appRootPath, LOCAL_ENV_FILE_NAME);
-
-  let previous: string | null = null;
-  try {
-    previous = await readFile(localFilePath, 'utf8');
-  } catch {
-    previous = null;
-  }
-
   const gitignorePath = join(appRootPath, GITIGNORE_FILE_NAME);
-  let gitignorePrevious: string | null = null;
-  try {
-    gitignorePrevious = await readFile(gitignorePath, 'utf8');
-  } catch {
-    gitignorePrevious = null;
-  }
+
+  const [previous, gitignorePrevious] = await Promise.all([
+    readFile(localFilePath, 'utf8').catch(() => null),
+    readFile(gitignorePath, 'utf8').catch(() => null),
+  ]);
   const gitignore = ensureGitignoreEntry(gitignorePrevious);
   let gitignoreAction: SailEnvSyncResult['gitignore'] = 'unchanged';
   if (gitignore.changed) {

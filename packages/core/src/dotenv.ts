@@ -150,9 +150,17 @@ export async function syncSailLocalEnvs(
   const block = buildSailEnvBlock(appEnv);
   const files: LocalEnvFileSync[] = [];
 
-  let gitignoreAction: SailLocalSyncResult['gitignore'] = 'unchanged';
   const gitignorePath = join(appRootPath, GITIGNORE_FILE_NAME);
-  let gitignoreContent = await readOptional(gitignorePath);
+  const localFilePath = join(appRootPath, LOCAL_ENV_FILE_NAME);
+  const testLocalFilePath = join(appRootPath, TEST_LOCAL_ENV_FILE_NAME);
+  const [gitignoreRead, localPrevious, testLocalPrevious] = await Promise.all([
+    readOptional(gitignorePath),
+    readOptional(localFilePath),
+    readOptional(testLocalFilePath),
+  ]);
+
+  let gitignoreAction: SailLocalSyncResult['gitignore'] = 'unchanged';
+  let gitignoreContent = gitignoreRead;
   for (const entry of [LOCAL_ENV_FILE_NAME, TEST_LOCAL_ENV_FILE_NAME]) {
     const next = ensureGitignoreEntry(gitignoreContent, entry);
     if (next.changed) {
@@ -164,9 +172,11 @@ export async function syncSailLocalEnvs(
     await writeFile(gitignorePath, gitignoreContent, 'utf8');
   }
 
-  for (const file of [LOCAL_ENV_FILE_NAME, TEST_LOCAL_ENV_FILE_NAME]) {
-    const filePath = join(appRootPath, file);
-    const previous = await readOptional(filePath);
+  const pending = [
+    { file: LOCAL_ENV_FILE_NAME, filePath: localFilePath, previous: localPrevious },
+    { file: TEST_LOCAL_ENV_FILE_NAME, filePath: testLocalFilePath, previous: testLocalPrevious },
+  ];
+  for (const { file, filePath, previous } of pending) {
     if (previous && isEncryptedEnvContent(previous)) {
       files.push({ file, action: 'skipped-encrypted' });
       continue;
