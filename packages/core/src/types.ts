@@ -4,14 +4,7 @@ import type { GitWorktree } from '@poppinss/utils';
  * Names of the services sail knows how to run.
  */
 export type SailServiceName =
-  | 'postgres'
-  | 'mysql'
-  | 'redis'
-  | 'mailpit'
-  | 'rustfs'
-  | 'seaweedfs'
-  | 'garage'
-  | 'minio';
+  'postgres' | 'mysql' | 'redis' | 'mailpit' | 'rustfs' | 'seaweedfs' | 'garage' | 'minio';
 
 /**
  * The S3-compatible object storage backends sail can run. They fill the same

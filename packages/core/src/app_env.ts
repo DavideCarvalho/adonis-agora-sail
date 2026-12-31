@@ -6,12 +6,7 @@ import type { SailServiceName } from './types.js';
  * `config/drive.ts`) that sail fills from the environment.
  */
 export type S3Property =
-  | 'accessKeyId'
-  | 'secretAccessKey'
-  | 'region'
-  | 'bucket'
-  | 'endpoint'
-  | 'forcePathStyle';
+  'accessKeyId' | 'secretAccessKey' | 'region' | 'bucket' | 'endpoint' | 'forcePathStyle';
 
 /**
  * Which env key the app reads for each `s3` disk property. `null` means the

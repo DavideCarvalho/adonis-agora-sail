@@ -5,8 +5,8 @@ packages:
 # ERRA (ERR_PNPM_IGNORED_BUILDS) em vez de so avisar. Sem liberar, o
 # `pnpm install --frozen-lockfile` do release quebra antes de chegar no changesets.
 allowBuilds:
-  '@biomejs/biome': true
+  "@biomejs/biome": true
   esbuild: true
 
 minimumReleaseAgeExclude:
-  - '@poppinss/utils@7.1.0'
+  - "@poppinss/utils@7.1.0"
